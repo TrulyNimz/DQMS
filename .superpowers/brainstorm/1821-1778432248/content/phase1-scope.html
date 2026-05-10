@@ -1,0 +1,53 @@
+<h2>DQMS — Phase 1 Scope Overview</h2>
+<p class="subtitle">Plan.md specifies these deliverables for Weeks 5–10. We'll design them now.</p>
+
+<div class="section">
+  <div class="label">Backend Services (Go)</div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;">
+    <div style="background:#1e293b;border:1px solid #3b82f6;border-radius:8px;padding:14px 18px;flex:1;min-width:180px;">
+      <div style="color:#60a5fa;font-weight:700;margin-bottom:6px;">Queue Engine</div>
+      <div style="color:#94a3b8;font-size:13px;">join · call-next · serve · no-show · EWT · transfer</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #8b5cf6;border-radius:8px;padding:14px 18px;flex:1;min-width:180px;">
+      <div style="color:#a78bfa;font-weight:700;margin-bottom:6px;">Priority Engine</div>
+      <div style="color:#94a3b8;font-size:13px;">hospital · airport · bank rule sets · time-decay scoring</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #10b981;border-radius:8px;padding:14px 18px;flex:1;min-width:180px;">
+      <div style="color:#34d399;font-weight:700;margin-bottom:6px;">WebSocket Gateway</div>
+      <div style="color:#94a3b8;font-size:13px;">connection mgmt · channel sub · Redis pub/sub bridge</div>
+    </div>
+  </div>
+</div>
+
+<div class="section" style="margin-top:20px;">
+  <div class="label">Frontend Apps (React)</div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;">
+    <div style="background:#1e293b;border:1px solid #f59e0b;border-radius:8px;padding:14px 18px;flex:1;min-width:220px;">
+      <div style="color:#fbbf24;font-weight:700;margin-bottom:6px;">Staff Agent Dashboard ✓ scaffolded</div>
+      <div style="color:#94a3b8;font-size:13px;">Wire up real queue-engine calls · live WebSocket queue view · call-next UX</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #f59e0b;border-radius:8px;padding:14px 18px;flex:1;min-width:220px;">
+      <div style="color:#fbbf24;font-weight:700;margin-bottom:6px;">Customer Web App (new)</div>
+      <div style="color:#94a3b8;font-size:13px;">join queue · track position · live EWT · cancel token</div>
+    </div>
+  </div>
+</div>
+
+<div class="section" style="margin-top:20px;">
+  <div class="label">Notifications</div>
+  <div style="background:#1e293b;border:1px solid #ef4444;border-radius:8px;padding:14px 18px;margin-top:10px;">
+    <div style="color:#f87171;font-weight:700;margin-bottom:6px;">SMS via Africa's Talking</div>
+    <div style="color:#94a3b8;font-size:13px;">token issued · almost ready · called · no-show — consumed from Kafka</div>
+  </div>
+</div>
+
+<div class="section" style="margin-top:24px;background:#0f172a;border-radius:8px;padding:16px;">
+  <div style="color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Data flow</div>
+  <div style="font-family:monospace;font-size:13px;color:#94a3b8;line-height:1.8;">
+    Customer/Staff → <span style="color:#60a5fa;">Kong</span> → <span style="color:#60a5fa;">Queue Engine</span> → <span style="color:#475569;">PostgreSQL</span> (durable)<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓ ZADD / ZREVPOPMAX<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#a78bfa;">Redis Sorted Set</span> (live queue)<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓ Kafka event<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#10b981;">Priority Engine</span> (scores) · <span style="color:#f87171;">Notification Svc</span> (SMS) · <span style="color:#34d399;">WebSocket GW</span> → screens
+  </div>
+</div>

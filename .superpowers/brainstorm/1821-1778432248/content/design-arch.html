@@ -1,0 +1,81 @@
+<h2>Design — Section 1: Architecture & Service Boundaries</h2>
+<p class="subtitle">Phase 1 service map with communication protocols and failure modes</p>
+
+<div style="background:#0f172a;border-radius:10px;padding:20px;font-family:monospace;font-size:12px;line-height:2;color:#94a3b8;">
+
+<div style="color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;">Client Layer → Kong → Services</div>
+
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#fbbf24;font-size:12px;">Staff Browser</div>
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#fbbf24;font-size:12px;">Customer Browser</div>
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#64748b;font-size:12px;">Kiosk (Phase 2)</div>
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#64748b;font-size:12px;">Signage (Phase 2)</div>
+</div>
+
+<div style="text-align:center;color:#475569;margin:4px 0;">↓ HTTPS/WSS</div>
+
+<div style="border:1px solid #3b82f6;border-radius:8px;padding:10px 16px;color:#60a5fa;text-align:center;margin-bottom:12px;">
+  Kong API Gateway — JWT validation · rate limiting · routing · TLS termination
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+  <div style="border:1px solid #3b82f6;border-radius:8px;padding:12px;background:#1e293b;">
+    <div style="color:#60a5fa;font-weight:700;margin-bottom:6px;">Queue Engine :8081</div>
+    <div style="color:#94a3b8;font-size:11px;">REST API — join · call-next · serve · no-show · cancel · transfer · EWT</div>
+    <div style="color:#475569;font-size:11px;margin-top:6px;">owns: PostgreSQL tokens table · Redis sorted sets</div>
+  </div>
+  <div style="border:1px solid #10b981;border-radius:8px;padding:12px;background:#1e293b;">
+    <div style="color:#34d399;font-weight:700;margin-bottom:6px;">WebSocket Gateway :8082</div>
+    <div style="color:#94a3b8;font-size:11px;">WS connections — customer · staff · (signage Phase 2)</div>
+    <div style="color:#475569;font-size:11px;margin-top:6px;">subscribes: Redis pub/sub channels per branch</div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;">
+  <div style="border:1px solid #8b5cf6;border-radius:8px;padding:12px;background:#1e293b;">
+    <div style="color:#a78bfa;font-weight:700;margin-bottom:6px;">Priority Engine :8083 (gRPC :9083)</div>
+    <div style="color:#94a3b8;font-size:11px;">Score() RPC — evaluates rules per tenant/vertical</div>
+    <div style="color:#475569;font-size:11px;margin-top:6px;">rules hot-loaded from PostgreSQL · REST admin API</div>
+  </div>
+  <div style="border:1px solid #ef4444;border-radius:8px;padding:12px;background:#1e293b;">
+    <div style="color:#f87171;font-weight:700;margin-bottom:6px;">Notification Service :8084</div>
+    <div style="color:#94a3b8;font-size:11px;">Kafka consumer → Africa's Talking SMS</div>
+    <div style="color:#475569;font-size:11px;margin-top:6px;">provider interface → swap to Twilio via config</div>
+  </div>
+</div>
+
+<div style="color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Communication protocols</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:16px;">
+  <div style="border:1px solid #1e40af;border-radius:6px;padding:8px 12px;">
+    <div style="color:#60a5fa;font-weight:700;font-size:11px;">gRPC (sync)</div>
+    <div style="color:#475569;font-size:11px;">Queue Engine → Priority Engine<br>Score needed before token issued<br>Fallback: base score if unavailable</div>
+  </div>
+  <div style="border:1px solid #065f46;border-radius:6px;padding:8px 12px;">
+    <div style="color:#34d399;font-weight:700;font-size:11px;">Redis pub/sub (real-time)</div>
+    <div style="color:#475569;font-size:11px;">Queue Engine → WebSocket GW<br>Sub-50ms display updates<br>Fallback: 2s REST polling</div>
+  </div>
+  <div style="border:1px solid #92400e;border-radius:6px;padding:8px 12px;">
+    <div style="color:#fbbf24;font-weight:700;font-size:11px;">Kafka (async fan-out)</div>
+    <div style="color:#475569;font-size:11px;">Queue Engine → all consumers<br>Buffered retry on broker down<br>7-day retention for replay</div>
+  </div>
+</div>
+
+<div style="color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Data stores</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#94a3b8;font-size:11px;"><span style="color:#60a5fa;font-weight:700;">PostgreSQL</span><br>Durable source of truth<br>tokens · rules · users</div>
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#94a3b8;font-size:11px;"><span style="color:#a78bfa;font-weight:700;">Redis</span><br>Live queue state<br>sorted sets · pub/sub · sessions</div>
+  <div style="border:1px solid #334155;border-radius:6px;padding:8px 12px;color:#94a3b8;font-size:11px;"><span style="color:#fbbf24;font-weight:700;">Kafka</span><br>Event log<br>qms.tokens · qms.notifications</div>
+</div>
+
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #10b981;padding:12px 16px;border-radius:4px;">
+  <div style="color:#34d399;font-weight:700;margin-bottom:4px;">Dependency failure matrix — no core operation blocked</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    Priority Engine down → Queue Engine uses base score, token issued normally<br>
+    Kafka broker down → Queue Engine buffers in-memory, retries with backoff<br>
+    Redis pub/sub fail → WebSocket GW falls back to 2s REST polling<br>
+    WebSocket GW restart → clients reconnect with backoff, re-fetch state<br>
+    Notification Svc down → Kafka offset held, replays on restart (no SMS lost)
+  </div>
+</div>

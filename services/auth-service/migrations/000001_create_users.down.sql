@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS otp_records;
+DROP TABLE IF EXISTS users;

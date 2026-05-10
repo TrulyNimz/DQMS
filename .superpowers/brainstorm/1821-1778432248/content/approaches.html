@@ -1,0 +1,58 @@
+<h2>Phase 1 — Three Architectural Approaches</h2>
+<p class="subtitle">The key decision: how do the services talk to each other on the hot path?</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Synchronous REST throughout</h3>
+      <p>Queue Engine calls Priority Engine via HTTP on every join. WebSocket Gateway polls Redis. Simple to reason about, easy to debug locally.</p>
+      <div class="pros-cons" style="margin-top:10px;">
+        <div class="pros"><h4>Pros</h4><ul><li>Fewest moving parts</li><li>Familiar HTTP tooling</li><li>Easy local dev</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul><li>Tight coupling — Priority Engine outage = join fails</li><li>No replay on failure</li><li>Horizontal scaling adds latency</li></ul></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Fully Event-Sourced</h3>
+      <p>Every action is a Kafka event. Queue state is rebuilt from the event log. Priority Engine and WebSocket Gateway are pure consumers.</p>
+      <div class="pros-cons" style="margin-top:10px;">
+        <div class="pros"><h4>Pros</h4><ul><li>Perfect audit trail built in</li><li>Full replay capability</li><li>No service coupling</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul><li>Complex to build and debug</li><li>Scoring delay before token is issued</li><li>Eventual consistency is hard for EWT</li></ul></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>Hybrid — gRPC hot path + Kafka fan-out ⭐ Recommended</h3>
+      <p>Queue Engine calls Priority Engine via <strong>gRPC</strong> synchronously on join (score needed before token is issued, &lt;10ms). After writing to Postgres + Redis, it fire-and-forgets a Kafka event consumed by Notification Service, WebSocket Gateway, and (future) Analytics.</p>
+      <div class="pros-cons" style="margin-top:10px;">
+        <div class="pros"><h4>Pros</h4><ul><li>Scoring is in the critical path — guaranteed before token issued</li><li>gRPC = typed contract, generated client, built-in health checks</li><li>Kafka fan-out decouples all downstream consumers</li><li>WebSocket GW subscribes to Redis pub/sub (sub-50ms)</li><li>Priority Engine can be scaled/restarted independently</li><li>Kafka events are the foundation for analytics, audit, Phase 2+</li></ul></div>
+        <div class="cons"><h4>Cons</h4><ul><li>More setup: protobuf definitions, two communication patterns</li><li>gRPC adds a dependency (but pays back immediately)</li></ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:20px;background:#0f172a;border-radius:8px;padding:16px;">
+  <div style="color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">Why C is the right call</div>
+  <div style="font-family:monospace;font-size:12px;color:#94a3b8;line-height:2;">
+    Customer joins → <span style="color:#60a5fa;">Queue Engine</span><br>
+    &nbsp;&nbsp;→ gRPC → <span style="color:#a78bfa;">Priority Engine</span> → score (sync, &lt;10ms)<br>
+    &nbsp;&nbsp;→ ZADD Redis + INSERT Postgres (token issued)<br>
+    &nbsp;&nbsp;→ Kafka <span style="color:#f59e0b;">qms.tokens</span> (fire &amp; forget)<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├→ <span style="color:#f87171;">Notification Service</span> → SMS<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├→ <span style="color:#34d399;">WebSocket Gateway</span> → push to displays<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└→ <span style="color:#818cf8;">Analytics Service</span> (Phase 4)<br>
+    <br>
+    Staff calls next → <span style="color:#60a5fa;">Queue Engine</span><br>
+    &nbsp;&nbsp;→ ZREVPOPMAX Redis (atomic, no race)<br>
+    &nbsp;&nbsp;→ UPDATE Postgres<br>
+    &nbsp;&nbsp;→ Redis PUBLISH <span style="color:#34d399;">qms:{branch}:events</span> → WebSocket GW → screens
+  </div>
+</div>

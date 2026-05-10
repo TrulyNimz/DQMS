@@ -1,0 +1,105 @@
+<h2>Design — Section 3: Priority Scoring Engine</h2>
+<p class="subtitle">Rules-as-a-service with hot-reload, tenant-configurable scoring, and preview before apply</p>
+
+<div class="section">
+  <div class="label">gRPC Service Contract (protobuf)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">service</span> PriorityEngine {<br>
+    &nbsp;&nbsp;<span style="color:#34d399;">rpc</span> Score       (ScoreRequest)        <span style="color:#34d399;">returns</span> (ScoreResponse);   <span style="color:#475569;">// hot path — join</span><br>
+    &nbsp;&nbsp;<span style="color:#34d399;">rpc</span> ScoreBatch  (ScoreBatchRequest)   <span style="color:#34d399;">returns</span> (ScoreBatchResponse); <span style="color:#475569;">// recalculate queue on rule change</span><br>
+    &nbsp;&nbsp;<span style="color:#34d399;">rpc</span> Health      (HealthRequest)       <span style="color:#34d399;">returns</span> (HealthResponse);   <span style="color:#475569;">// liveness</span><br>
+    }<br><br>
+    <span style="color:#60a5fa;">message</span> ScoreRequest {<br>
+    &nbsp;&nbsp;string   tenant_id  = 1;<br>
+    &nbsp;&nbsp;string   queue_id   = 2;<br>
+    &nbsp;&nbsp;string   vertical   = 3;   <span style="color:#475569;">// HOSPITAL | AIRPORT | BANK</span><br>
+    &nbsp;&nbsp;double   base_score = 4;   <span style="color:#475569;">// fallback if engine unreachable</span><br>
+    &nbsp;&nbsp;google.protobuf.Struct metadata = 5; <span style="color:#475569;">// vertical fields: triage_level, cabin_class etc</span><br>
+    &nbsp;&nbsp;string   joined_at  = 6;   <span style="color:#475569;">// RFC3339 — for time-decay calculation</span><br>
+    }<br><br>
+    <span style="color:#60a5fa;">message</span> ScoreResponse {<br>
+    &nbsp;&nbsp;double score       = 1;<br>
+    &nbsp;&nbsp;string rule_set_id = 2; <span style="color:#475569;">// which rule set was applied (for audit)</span><br>
+    &nbsp;&nbsp;repeated string applied_rules = 3; <span style="color:#475569;">// ["triageLevel:1:+10000", "isElderly:+200"]</span><br>
+    }
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Rule Evaluation Engine</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Rule types supported</span><br>
+    <span style="color:#60a5fa;">type</span> RuleKind = <span style="color:#fbbf24;">"EXACT_MATCH"</span>    <span style="color:#475569;">// field == value → add bonus</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | <span style="color:#fbbf24;">"THRESHOLD"</span>     <span style="color:#475569;">// field &lt; threshold → add bonus (urgency)</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | <span style="color:#fbbf24;">"RANGE"</span>         <span style="color:#475569;">// min ≤ field ≤ max → add bonus</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | <span style="color:#fbbf24;">"TIME_DECAY"</span>    <span style="color:#475569;">// score += waitMinutes × multiplier (fairness)</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | <span style="color:#fbbf24;">"BOOL_FLAG"</span>     <span style="color:#475569;">// field == true → add bonus</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | <span style="color:#fbbf24;">"PENALTY"</span>       <span style="color:#475569;">// subtract score (e.g. no-show history)</span><br><br>
+    <span style="color:#a78bfa;">// Evaluation order: rules sorted by priority ASC, then summed</span><br>
+    <span style="color:#a78bfa;">// MAX_SCORE cap per tenant (prevents score overflow)</span><br>
+    <span style="color:#a78bfa;">// TIME_DECAY recalculated on every /tokens/{id} GET (fairness over time)</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Rule Storage — PostgreSQL</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">CREATE TABLE</span> priority_rule_sets (<br>
+    &nbsp;&nbsp;id          UUID PRIMARY KEY,<br>
+    &nbsp;&nbsp;tenant_id   UUID NOT NULL,<br>
+    &nbsp;&nbsp;queue_id    UUID,              <span style="color:#475569;">-- NULL = applies to all queues for tenant</span><br>
+    &nbsp;&nbsp;vertical    VARCHAR(20) NOT NULL,<br>
+    &nbsp;&nbsp;name        VARCHAR(100) NOT NULL,<br>
+    &nbsp;&nbsp;version     INT NOT NULL DEFAULT 1,<br>
+    &nbsp;&nbsp;is_active   BOOLEAN NOT NULL DEFAULT false,<br>
+    &nbsp;&nbsp;rules       JSONB NOT NULL,    <span style="color:#475569;">-- array of rule objects</span><br>
+    &nbsp;&nbsp;max_score   DECIMAL DEFAULT 99999,<br>
+    &nbsp;&nbsp;created_by  UUID REFERENCES users(id),<br>
+    &nbsp;&nbsp;created_at  TIMESTAMPTZ DEFAULT NOW(),<br>
+    &nbsp;&nbsp;activated_at TIMESTAMPTZ<br>
+    );<br>
+    <span style="color:#60a5fa;">CREATE UNIQUE INDEX</span> idx_one_active_ruleset<br>
+    &nbsp;&nbsp;ON priority_rule_sets(tenant_id, queue_id) WHERE is_active = true;
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Hot-Reload Admin REST API</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:2;color:#94a3b8;">
+    <span style="color:#34d399;">POST</span>   /v1/rule-sets                      <span style="color:#475569;">→ create draft rule set (not yet active)</span><br>
+    <span style="color:#60a5fa;">GET</span>    /v1/rule-sets/{id}                 <span style="color:#475569;">→ fetch rule set + version history</span><br>
+    <span style="color:#fbbf24;">PUT</span>    /v1/rule-sets/{id}                 <span style="color:#475569;">→ update draft (bumps version)</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/rule-sets/{id}/preview         <span style="color:#475569;">→ score sample tokens without activating</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/rule-sets/{id}/activate        <span style="color:#475569;">→ atomically deactivates old, activates new</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#475569;">→ publishes rule-change event → ScoreBatch RPC</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/rule-sets/{id}/rollback        <span style="color:#475569;">→ reactivate previous version</span><br>
+    <span style="color:#ef4444;">DELETE</span> /v1/rule-sets/{id}                <span style="color:#475569;">→ only drafts can be deleted</span><br>
+    <span style="color:#60a5fa;">GET</span>    /v1/rule-sets/{id}/audit           <span style="color:#475569;">→ who changed what and when</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Hot-Reload Mechanism</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// In-memory rule cache per tenant — invalidated on activate/rollback</span><br>
+    <span style="color:#60a5fa;">type</span> RuleCache struct {<br>
+    &nbsp;&nbsp;mu    sync.RWMutex<br>
+    &nbsp;&nbsp;rules map[tenantID]RuleSet   <span style="color:#475569;">// read-heavy, write-rare</span><br>
+    &nbsp;&nbsp;ttl   time.Duration           <span style="color:#475569;">// 60s safety re-fetch even without invalidation</span><br>
+    }<br><br>
+    <span style="color:#a78bfa;">// On activate: Redis PUBLISH priority:rules:{tenantId}:reload</span><br>
+    <span style="color:#a78bfa;">// All Priority Engine instances subscribe → reload from Postgres atomically</span><br>
+    <span style="color:#a78bfa;">// Score() always reads from cache (RLock) — zero DB hits on hot path</span>
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #8b5cf6;padding:12px 16px;border-radius:4px;">
+  <div style="color:#a78bfa;font-weight:700;margin-bottom:4px;">Future-proofing hooks</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    • <strong>Preview API</strong> accepts sample token arrays — Phase 5 ML model slots in as another scorer, preview before enabling<br>
+    • <strong>applied_rules</strong> in ScoreResponse → Analytics (Phase 4) can correlate scoring decisions with outcomes<br>
+    • <strong>version field</strong> on rule sets → rollback is one API call, no data migration<br>
+    • <strong>ScoreBatch RPC</strong> → when a rule changes, existing waiting tokens are re-scored atomically (ZADD XX) without re-joining<br>
+    • <strong>queue_id NULL rule sets</strong> → tenant-wide default rules, queue-specific rules override — same pattern as CSS specificity
+  </div>
+</div>

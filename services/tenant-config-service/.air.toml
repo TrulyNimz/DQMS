@@ -1,0 +1,9 @@
+[build]
+  bin = "bin/server"
+  cmd = "go build -o bin/server ./cmd/server"
+  delay = 1000
+  exclude_dir = ["migrations", "bin"]
+  include_ext = ["go"]
+
+[log]
+  time = false

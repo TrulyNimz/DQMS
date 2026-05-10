@@ -1,0 +1,102 @@
+<h2>Design — Section 2: Queue Engine Service</h2>
+<p class="subtitle">The core domain service — owns all queue state, the only writer to Redis sorted sets</p>
+
+<div class="section">
+  <div class="label">Redis Data Structures</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:2;color:#94a3b8;">
+    <span style="color:#60a5fa;">SORTED SET</span>  queue:{queueId}:waiting          → score=priorityScore, member=tokenId<br>
+    <span style="color:#60a5fa;">HASH</span>        token:{tokenId}                  → status, joinedAt, calledAt, score, counterId<br>
+    <span style="color:#60a5fa;">STRING</span>      counter:{counterId}:serving      → tokenId (currently being served)<br>
+    <span style="color:#60a5fa;">HASH</span>        branch:{branchId}:stats          → avgServiceSecs, throughputPerHour, ewt<br>
+    <span style="color:#60a5fa;">STRING</span>      queue:{queueId}:seq              → INCR atomic counter → token number (T-001)<br>
+    <span style="color:#60a5fa;">SET</span>         queue:{queueId}:open             → exists = open, absent = closed<br>
+    <span style="color:#64748b;">All keys prefixed {tenantId}: in production (multi-tenancy isolation)</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">REST Endpoints</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:2;color:#94a3b8;">
+    <span style="color:#34d399;">POST</span>   /v1/queues/{queueId}/join          <span style="color:#475569;">→ gRPC score → ZADD → Postgres INSERT → Kafka publish</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/queues/{queueId}/next          <span style="color:#475569;">→ ZREVPOPMAX → Postgres UPDATE → Redis PUBLISH → Kafka</span><br>
+    <span style="color:#fbbf24;">PATCH</span>  /v1/tokens/{tokenId}               <span style="color:#475569;">→ status: SERVING|SERVED|NO_SHOW|CANCELLED</span><br>
+    <span style="color:#60a5fa;">GET</span>    /v1/tokens/{tokenId}               <span style="color:#475569;">→ position + EWT (from Redis)</span><br>
+    <span style="color:#60a5fa;">GET</span>    /v1/queues/{queueId}/status        <span style="color:#475569;">→ depth, EWT, open/closed</span><br>
+    <span style="color:#ef4444;">DELETE</span> /v1/tokens/{tokenId}               <span style="color:#475569;">→ ZREM + status=CANCELLED</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/tokens/{tokenId}/transfer      <span style="color:#475569;">→ ZREM old + ZADD new queue</span><br>
+    <span style="color:#34d399;">POST</span>   /v1/tokens/{tokenId}/priority-override <span style="color:#475569;">→ SUPERVISOR only: ZADD XX new score</span><br>
+    <span style="color:#60a5fa;">GET</span>    /v1/health · /v1/ready             <span style="color:#475569;">→ liveness + readiness probes</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">EWT Algorithm (Estimated Wait Time)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Rolling average service time stored in Redis Hash</span><br>
+    avgServiceSecs = HGET branch:{branchId}:stats avgServiceSecs  <span style="color:#475569;">// default: 180s</span><br>
+    activeCounters  = COUNT(counters WHERE status=SERVING)<br>
+    position        = ZREVRANK queue:{queueId}:waiting tokenId<br>
+    <br>
+    <span style="color:#fbbf24;">ewt = (position / max(activeCounters, 1)) × avgServiceSecs</span><br>
+    <br>
+    <span style="color:#a78bfa;">// Updated on every SERVED event:</span><br>
+    serviceDuration = serveEndAt - serveStartAt<br>
+    newAvg = (oldAvg × 0.85) + (serviceDuration × 0.15)  <span style="color:#475569;">// exponential moving average</span><br>
+    HSET branch:{branchId}:stats avgServiceSecs newAvg
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Kafka Event Schema — qms.tokens (versioned envelope)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.8;color:#94a3b8;">
+    {<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"schemaVersion"</span>: <span style="color:#34d399;">"1.0"</span>,         <span style="color:#475569;">// bump minor for additive, major for breaking</span><br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"type"</span>: <span style="color:#34d399;">"TOKEN_ISSUED | TOKEN_CALLED | TOKEN_SERVED | TOKEN_NO_SHOW | TOKEN_CANCELLED"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"tenantId"</span>: <span style="color:#fbbf24;">"uuid"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"branchId"</span>: <span style="color:#fbbf24;">"uuid"</span>,           <span style="color:#475569;">// Kafka partition key</span><br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"queueId"</span>:  <span style="color:#fbbf24;">"uuid"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"tokenId"</span>:  <span style="color:#fbbf24;">"uuid"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"payload"</span>:  { },             <span style="color:#475569;">// event-specific fields</span><br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"timestamp"</span>: <span style="color:#34d399;">"RFC3339"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"traceId"</span>:  <span style="color:#fbbf24;">"uuid"</span>           <span style="color:#475569;">// OpenTelemetry trace propagation</span><br>
+    }
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Database Migration — tokens table</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.8;color:#94a3b8;">
+    <span style="color:#60a5fa;">CREATE TABLE</span> tokens (<br>
+    &nbsp;&nbsp;id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),<br>
+    &nbsp;&nbsp;queue_id        UUID NOT NULL REFERENCES queues(id),<br>
+    &nbsp;&nbsp;branch_id       UUID NOT NULL,<br>
+    &nbsp;&nbsp;tenant_id       UUID NOT NULL,<br>
+    &nbsp;&nbsp;token_number    VARCHAR(10) NOT NULL,<br>
+    &nbsp;&nbsp;channel         token_channel NOT NULL,<br>
+    &nbsp;&nbsp;status          token_status NOT NULL DEFAULT 'WAITING',<br>
+    &nbsp;&nbsp;priority_score  DECIMAL(10,2) NOT NULL DEFAULT 0,<br>
+    &nbsp;&nbsp;customer_ref    VARCHAR(255),       <span style="color:#475569;">-- anon hash OR authed user ID</span><br>
+    &nbsp;&nbsp;metadata        JSONB DEFAULT '{}', <span style="color:#475569;">-- vertical fields: triage_level etc</span><br>
+    &nbsp;&nbsp;joined_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),<br>
+    &nbsp;&nbsp;called_at       TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;serve_start_at  TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;serve_end_at    TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;counter_id      UUID REFERENCES counters(id),<br>
+    &nbsp;&nbsp;agent_id        UUID REFERENCES users(id)<br>
+    );<br>
+    <span style="color:#60a5fa;">CREATE INDEX</span> idx_tokens_queue_status  ON tokens(queue_id, status);<br>
+    <span style="color:#60a5fa;">CREATE INDEX</span> idx_tokens_tenant_branch ON tokens(tenant_id, branch_id, joined_at DESC);<br>
+    <span style="color:#60a5fa;">CREATE INDEX</span> idx_tokens_customer_ref  ON tokens(customer_ref) WHERE customer_ref IS NOT NULL;
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #3b82f6;padding:12px 16px;border-radius:4px;">
+  <div style="color:#60a5fa;font-weight:700;margin-bottom:4px;">Key invariants</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    • ZREVPOPMAX is atomic — two agents calling /next simultaneously never get the same token<br>
+    • Token number is generated via Redis INCR (atomic) — no gaps, no duplicates per queue<br>
+    • Postgres is always written before Kafka publish — no event without a durable record<br>
+    • ZADD uses XX flag on priority updates — cancelled tokens cannot be re-inserted<br>
+    • All writes carry tenant_id — Row-Level Security enforced at DB level (Phase 4 hardening)
+  </div>
+</div>

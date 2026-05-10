@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash *)",
+      "Bash(cat C:\\\\\\\\Users\\\\\\\\ADMINI~1\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\claude\\\\\\\\F--Work-DQMS\\\\\\\\bebce423-23fc-4b16-af30-41dfb2047992\\\\\\\\tasks\\\\\\\\b5b4rnow6.output)",
+      "PowerShell(New-Item *)",
+      "Bash(git init *)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ]
+  }
+}

@@ -1,0 +1,111 @@
+<h2>Design — Section 5: Notification Service</h2>
+<p class="subtitle">Kafka consumer with provider abstraction — swap SMS vendors via config, zero code change</p>
+
+<div class="section">
+  <div class="label">Provider Interface (Go)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">type</span> SMSProvider <span style="color:#60a5fa;">interface</span> {<br>
+    &nbsp;&nbsp;Send(ctx context.Context, msg SMSMessage) error<br>
+    &nbsp;&nbsp;Name() string<br>
+    &nbsp;&nbsp;HealthCheck(ctx context.Context) error<br>
+    }<br><br>
+    <span style="color:#60a5fa;">type</span> SMSMessage struct {<br>
+    &nbsp;&nbsp;To       string  <span style="color:#475569;">// E.164 format: +254712345678</span><br>
+    &nbsp;&nbsp;Body     string<br>
+    &nbsp;&nbsp;TenantID string  <span style="color:#475569;">// for provider routing per tenant</span><br>
+    &nbsp;&nbsp;TraceID  string<br>
+    }<br><br>
+    <span style="color:#a78bfa;">// Implementations: AfricasTalking · Twilio · LogProvider (test/dev)</span><br>
+    <span style="color:#a78bfa;">// Selected at startup via SMS_PROVIDER env var</span><br>
+    <span style="color:#a78bfa;">// Tenant-level override: tenant config can specify preferred provider</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Kafka Topics Consumed</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#fbbf24;">qms.tokens</span>  consumer group: <span style="color:#34d399;">notification-service</span><br><br>
+    EVENT TYPE          → ACTION<br>
+    <span style="color:#94a3b8;">─────────────────────────────────────────────────────</span><br>
+    TOKEN_ISSUED        → <span style="color:#60a5fa;">"Your token is {number}. Est. wait: {ewt} min"</span><br>
+    TOKEN_CALLED        → <span style="color:#60a5fa;">"Token {number} — please proceed to {counterName}"</span><br>
+    TOKEN_NO_SHOW       → <span style="color:#60a5fa;">"You missed your turn. Rejoin: {rejoinUrl}"</span><br>
+    TOKEN_ALMOST_READY  → <span style="color:#60a5fa;">"You're 2nd in line. Please make your way now."</span><br>
+    TOKEN_CANCELLED     → <span style="color:#475569;">no SMS (customer cancelled themselves)</span><br><br>
+    <span style="color:#a78bfa;">// TOKEN_ALMOST_READY sourced from WebSocket Gateway's Redis pub/sub</span><br>
+    <span style="color:#a78bfa;">// via a dedicated Kafka topic: qms.notifications (Gateway publishes)</span><br>
+    <span style="color:#a78bfa;">// Keeps notification routing logic out of Queue Engine</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Template Engine</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">CREATE TABLE</span> notification_templates (<br>
+    &nbsp;&nbsp;id          UUID PRIMARY KEY,<br>
+    &nbsp;&nbsp;tenant_id   UUID,              <span style="color:#475569;">-- NULL = system default</span><br>
+    &nbsp;&nbsp;event_type  VARCHAR(50) NOT NULL,<br>
+    &nbsp;&nbsp;channel     VARCHAR(20) NOT NULL,  <span style="color:#475569;">-- SMS | EMAIL | PUSH | WHATSAPP</span><br>
+    &nbsp;&nbsp;locale      VARCHAR(10) NOT NULL DEFAULT 'en',<br>
+    &nbsp;&nbsp;body        TEXT NOT NULL,     <span style="color:#475569;">-- Go template syntax: {{.TokenNumber}}</span><br>
+    &nbsp;&nbsp;is_active   BOOLEAN DEFAULT true<br>
+    );<br><br>
+    <span style="color:#a78bfa;">// Resolution order: tenant+locale → tenant+default → system+locale → system+default</span><br>
+    <span style="color:#a78bfa;">// Phase 1: en only. Phase 2: sw, ar, fr added via DB insert — no code change</span><br>
+    <span style="color:#a78bfa;">// Tenant admins edit templates via Admin Portal (Phase 3) — same table</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Delivery Guarantee & Retry</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">CREATE TABLE</span> notification_log (<br>
+    &nbsp;&nbsp;id          UUID PRIMARY KEY,<br>
+    &nbsp;&nbsp;token_id    UUID NOT NULL,<br>
+    &nbsp;&nbsp;event_type  VARCHAR(50),<br>
+    &nbsp;&nbsp;channel     VARCHAR(20),<br>
+    &nbsp;&nbsp;recipient   VARCHAR(255),  <span style="color:#475569;">-- hashed phone for privacy</span><br>
+    &nbsp;&nbsp;template_id UUID,<br>
+    &nbsp;&nbsp;status      VARCHAR(20),   <span style="color:#475569;">-- PENDING | SENT | FAILED | SKIPPED</span><br>
+    &nbsp;&nbsp;provider    VARCHAR(50),<br>
+    &nbsp;&nbsp;attempts    INT DEFAULT 0,<br>
+    &nbsp;&nbsp;last_error  TEXT,<br>
+    &nbsp;&nbsp;sent_at     TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;created_at  TIMESTAMPTZ DEFAULT NOW()<br>
+    );<br><br>
+    <span style="color:#a78bfa;">// Retry policy: 3 attempts with exponential backoff (1s, 5s, 30s)</span><br>
+    <span style="color:#a78bfa;">// After 3 failures: status=FAILED, Kafka offset committed (no infinite loop)</span><br>
+    <span style="color:#a78bfa;">// Dead letter: failed events published to qms.notifications.dlq for inspection</span><br>
+    <span style="color:#a78bfa;">// Idempotency: notification_log checked before send — duplicate Kafka delivery = skip</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Opt-out & Consent</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">CREATE TABLE</span> notification_preferences (<br>
+    &nbsp;&nbsp;customer_ref  VARCHAR(255) NOT NULL,<br>
+    &nbsp;&nbsp;tenant_id     UUID NOT NULL,<br>
+    &nbsp;&nbsp;channel       VARCHAR(20) NOT NULL,<br>
+    &nbsp;&nbsp;opted_in      BOOLEAN NOT NULL DEFAULT true,<br>
+    &nbsp;&nbsp;opted_in_at   TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;opted_out_at  TIMESTAMPTZ,<br>
+    &nbsp;&nbsp;PRIMARY KEY (customer_ref, tenant_id, channel)<br>
+    );<br><br>
+    <span style="color:#a78bfa;">// Checked before every send — HIPAA/GDPR consent requirement</span><br>
+    <span style="color:#a78bfa;">// Anonymous customers: implied consent on join (disclosed on kiosk/web)</span><br>
+    <span style="color:#a78bfa;">// Authenticated customers: explicit opt-in stored with timestamp (audit trail)</span><br>
+    <span style="color:#a78bfa;">// Reply STOP to SMS → Africa's Talking webhook → sets opted_in=false</span>
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #ef4444;padding:12px 16px;border-radius:4px;">
+  <div style="color:#f87171;font-weight:700;margin-bottom:4px;">Future-proofing hooks</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    • <strong>channel field</strong> on templates → Email, Push, WhatsApp added in Phase 2 via new provider implementations — interface unchanged<br>
+    • <strong>notification_preferences</strong> table → Phase 3 customer profile lets them manage channels (SMS off, Push on) from web/mobile<br>
+    • <strong>Dead letter queue</strong> (qms.notifications.dlq) → Phase 4 analytics flags delivery failure patterns per provider per region<br>
+    • <strong>locale field</strong> on templates → Phase 3 multi-language: Swahili/Arabic/French rows inserted, resolver picks automatically<br>
+    • <strong>Twilio fallback</strong>: if Africa's Talking health check fails at startup, provider factory selects Twilio — one env var, no redeploy
+  </div>
+</div>

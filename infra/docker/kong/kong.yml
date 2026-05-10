@@ -1,0 +1,60 @@
+_format_version: "3.0"
+_transform: true
+
+# ─── Services ────────────────────────────────────────────────────────────────
+
+services:
+  - name: auth-service
+    url: http://auth-service:8080
+    routes:
+      - name: auth-routes
+        paths:
+          - /v1/auth
+        strip_path: false
+    plugins:
+      - name: rate-limiting
+        config:
+          minute: 60
+          policy: local
+
+  - name: tenant-config-service
+    url: http://tenant-config-service:8080
+    routes:
+      - name: tenant-routes
+        paths:
+          - /v1/admin/tenants
+          - /v1/admin/branches
+        strip_path: false
+    plugins:
+      - name: jwt
+        config:
+          secret_is_base64: false
+          key_claim_name: kid
+      - name: rate-limiting
+        config:
+          minute: 120
+          policy: local
+
+# ─── Global Plugins ───────────────────────────────────────────────────────────
+
+plugins:
+  - name: correlation-id
+    config:
+      header_name: X-Request-ID
+      generator: uuid
+      echo_downstream: true
+
+  - name: request-termination
+    enabled: false
+
+  - name: response-transformer
+    config:
+      add:
+        headers:
+          - "X-Powered-By: DQMS"
+
+# ─── Consumers ────────────────────────────────────────────────────────────────
+
+consumers:
+  - username: dqms-internal
+    custom_id: dqms-internal-service-account

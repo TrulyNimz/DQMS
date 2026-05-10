@@ -1,0 +1,26 @@
+{
+  "name": "dqms",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:staff": "pnpm --filter staff-dashboard dev",
+    "dev:customer": "pnpm --filter customer-web dev",
+    "dev:kiosk": "pnpm --filter kiosk dev",
+    "dev:admin": "pnpm --filter admin-portal dev",
+    "dev:signage": "pnpm --filter signage-display dev",
+    "dev:supervisor": "pnpm --filter supervisor-dashboard dev",
+    "build:all": "pnpm -r build",
+    "lint:all": "pnpm -r lint",
+    "test:all": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  },
+  "packageManager": "pnpm@9.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

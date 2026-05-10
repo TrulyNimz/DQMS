@@ -1,0 +1,110 @@
+<h2>Design — Section 4: WebSocket Gateway</h2>
+<p class="subtitle">Stateless connection broker — bridges Redis pub/sub to browser WebSocket connections</p>
+
+<div class="section">
+  <div class="label">Connection Model</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Three connection types — same gateway, different auth + channel subscriptions</span><br><br>
+    <span style="color:#34d399;">WS /v1/ws/customer</span>  ?token={jwt}         <span style="color:#475569;">// authenticated customer (OTP)</span><br>
+    <span style="color:#34d399;">WS /v1/ws/customer</span>  ?tokenId={uuid}      <span style="color:#475569;">// anonymous — subscribes to own token only</span><br>
+    <span style="color:#34d399;">WS /v1/ws/staff</span>     ?token={jwt}         <span style="color:#475569;">// staff JWT — queue + counter events for branch</span><br>
+    <span style="color:#64748b;">WS /v1/ws/display   ?deviceId={}         // Phase 2 — signage screens</span><br><br>
+    <span style="color:#a78bfa;">// On connect: gateway validates JWT/tokenId, then writes connection metadata to Redis</span><br>
+    HSET ws:conn:{connId}  clientType staff|customer|anon<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;branchId   {uuid}<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;tokenId    {uuid}   <span style="color:#475569;">// customer only</span><br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;connectedAt {ts}<br>
+    EXPIRE ws:conn:{connId} 86400  <span style="color:#475569;">// auto-clean stale connections</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Channel Subscription Model</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Redis pub/sub channels — published by Queue Engine on every state change</span><br><br>
+    qms:{tenantId}:{branchId}:events        <span style="color:#475569;">// all queue events for a branch (staff subscribes)</span><br>
+    qms:{tenantId}:{branchId}:{queueId}     <span style="color:#475569;">// queue-level events (position updates)</span><br>
+    qms:token:{tokenId}:events              <span style="color:#475569;">// single token events (customer/anonymous)</span><br><br>
+    <span style="color:#a78bfa;">// Gateway subscription routing on connect:</span><br>
+    staff    → subscribes to qms:{tenantId}:{branchId}:events<br>
+    customer → subscribes to qms:token:{tokenId}:events<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ qms:{tenantId}:{branchId}:{queueId}  <span style="color:#475569;">// position updates</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Message Envelope (client-bound)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    {<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"type"</span>: <span style="color:#34d399;">"TOKEN_CALLED"</span>,<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"payload"</span>: {<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#60a5fa;">"tokenId"</span>:     <span style="color:#fbbf24;">"uuid"</span>,<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#60a5fa;">"tokenNumber"</span>: <span style="color:#34d399;">"T-042"</span>,<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#60a5fa;">"counterId"</span>:   <span style="color:#fbbf24;">"uuid"</span>,<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#60a5fa;">"counterName"</span>: <span style="color:#34d399;">"Counter 3"</span>,<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#60a5fa;">"timestamp"</span>:   <span style="color:#34d399;">"RFC3339"</span><br>
+    &nbsp;&nbsp;},<br>
+    &nbsp;&nbsp;<span style="color:#60a5fa;">"traceId"</span>: <span style="color:#fbbf24;">"uuid"</span><br>
+    }<br><br>
+    <span style="color:#a78bfa;">// All event types:</span><br>
+    TOKEN_ISSUED · TOKEN_POSITION · TOKEN_ALMOST_READY · TOKEN_CALLED<br>
+    TOKEN_NO_SHOW · TOKEN_CANCELLED · QUEUE_STATUS · COUNTER_STATUS · BROADCAST<br><br>
+    <span style="color:#a78bfa;">// TOKEN_ALMOST_READY fired when position drops to 2 — gateway tracks this</span><br>
+    <span style="color:#a78bfa;">// by watching ZRANK on every TOKEN_CALLED event</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Concurrency Model (Go)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// One goroutine per WebSocket connection (read loop)</span><br>
+    <span style="color:#a78bfa;">// One goroutine per Redis pub/sub subscription per branch (shared across connections)</span><br>
+    <span style="color:#a78bfa;">// Fan-out hub pattern: Redis message → find matching conns → broadcast</span><br><br>
+    <span style="color:#60a5fa;">type</span> Hub struct {<br>
+    &nbsp;&nbsp;mu      sync.RWMutex<br>
+    &nbsp;&nbsp;conns   map[connID]*Conn<br>
+    &nbsp;&nbsp;byBranch map[branchID]map[connID]struct{}<br>
+    &nbsp;&nbsp;byToken  map[tokenID]map[connID]struct{}<br>
+    }<br><br>
+    <span style="color:#a78bfa;">// Broadcast is O(subscribers) not O(total connections)</span><br>
+    <span style="color:#a78bfa;">// Redis subscription per branch — N branches = N goroutines regardless of connection count</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Resilience — Fallback & Reconnect</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Client-side (React hook — useWebSocket.ts)</span><br>
+    reconnect: exponential backoff 1s → 2s → 4s → 8s → max 30s<br>
+    on reconnect: GET /v1/tokens/{tokenId} to re-sync state<br>
+    heartbeat: client sends ping every 25s; server pongs; 60s silence = disconnect<br><br>
+    <span style="color:#a78bfa;">// Server-side fallback if Redis pub/sub fails</span><br>
+    gateway detects missed Redis heartbeat → switches to polling mode<br>
+    polls GET /v1/queues/{queueId}/status every 2s via internal HTTP<br>
+    broadcasts diffs to connected clients<br>
+    auto-switches back to pub/sub when Redis reconnects
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Horizontal Scaling Strategy</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// All state in Redis — gateway instances are stateless</span><br>
+    <span style="color:#a78bfa;">// Kong routes WS upgrades with sticky sessions (ip_hash) in Phase 1</span><br>
+    <span style="color:#a78bfa;">// Phase 2: consistent hashing on clientId for true stateless routing</span><br><br>
+    ws:conn:{connId} in Redis → any gateway instance can inspect any connection<br>
+    Redis pub/sub → all instances subscribe → all receive events → filter by local conns<br>
+    <span style="color:#475569;">// Slight duplication: each instance receives all branch events, filters locally</span><br>
+    <span style="color:#475569;">// Acceptable at Phase 1 scale; Redis Cluster sharding resolves at Phase 2+</span>
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #10b981;padding:12px 16px;border-radius:4px;">
+  <div style="color:#34d399;font-weight:700;margin-bottom:4px;">Future-proofing hooks</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    • <strong>BROADCAST event type</strong> already wired — Phase 3 supervisor emergency broadcast is one Kafka publish away<br>
+    • <strong>display connection type</strong> stubbed in routing — Phase 2 signage app connects without gateway changes<br>
+    • <strong>TOKEN_ALMOST_READY</strong> logic in gateway — notification service can subscribe to same Redis event in Phase 2 for push notifications<br>
+    • <strong>ws:conn:* Redis keys</strong> → Phase 3 supervisor dashboard can show live connection counts per branch with no new infrastructure
+  </div>
+</div>

@@ -1,0 +1,120 @@
+<h2>Design — Section 6: Frontend Applications</h2>
+<p class="subtitle">Staff Agent Dashboard (wire-up) + Customer Web App (new PWA)</p>
+
+<div class="section">
+  <div class="label">Staff Agent Dashboard — Wiring Plan</div>
+  <div style="color:#94a3b8;font-size:12px;margin-top:8px;">Already scaffolded in Phase 0. Phase 1 replaces mock data with real API + WebSocket calls.</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// State management: Zustand stores (already exists)</span><br>
+    useAuthStore     → JWT + refresh rotation (wire to auth-service)<br>
+    useQueueStore    → live queue state (replace mock with WebSocket + REST)<br>
+    useCounterStore  → current serving token, counter status (new)<br><br>
+    <span style="color:#a78bfa;">// API client: src/utils/api.ts — add typed wrappers for:</span><br>
+    callNext(queueId, counterId)    → POST /v1/queues/{id}/next<br>
+    updateToken(tokenId, status)    → PATCH /v1/tokens/{id}<br>
+    transferToken(tokenId, targetQ) → POST /v1/tokens/{id}/transfer<br>
+    getQueueStatus(queueId)         → GET  /v1/queues/{id}/status<br><br>
+    <span style="color:#a78bfa;">// useWebSocket.ts — replace stub with real connection:</span><br>
+    connect to WS /v1/ws/staff?token={jwt}<br>
+    on TOKEN_CALLED   → update useQueueStore (remove from waiting list)<br>
+    on TOKEN_POSITION → update position + EWT display<br>
+    on COUNTER_STATUS → update counter panel<br>
+    on reconnect      → re-fetch queue snapshot via REST<br><br>
+    <span style="color:#a78bfa;">// QueuePage.tsx additions:</span><br>
+    → Priority score badge per token (colour-coded: red/amber/green)<br>
+    → Metadata chips: triage level, cabin class, customer segment<br>
+    → Transfer modal: select target queue from branch queues<br>
+    → No-show button with confirmation dialog (irreversible action)
+  </div>
+</div>
+
+<div class="section" style="margin-top:20px;">
+  <div class="label">Customer Web App — New PWA</div>
+  <div style="color:#94a3b8;font-size:12px;margin-top:8px;">apps/customer-web — React 18 + Vite + Tailwind, service worker for offline token status</div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;">
+      <div style="color:#fbbf24;font-weight:700;margin-bottom:8px;font-size:13px;">Pages / Routes</div>
+      <div style="font-family:monospace;font-size:11px;color:#94a3b8;line-height:1.9;">
+        /                  → Home: join or check token<br>
+        /queue/{queueId}   → Service selection + join form<br>
+        /token/{tokenId}   → Live tracking page<br>
+        /verify            → OTP entry (authenticated join)<br>
+        /cancelled         → Token cancelled confirmation
+      </div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;">
+      <div style="color:#fbbf24;font-weight:700;margin-bottom:8px;font-size:13px;">Zustand Stores</div>
+      <div style="font-family:monospace;font-size:11px;color:#94a3b8;line-height:1.9;">
+        useTokenStore    → tokenId, number, status,<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;position, ewt, counterId<br>
+        useQueueStore    → queueId, name, depth, isOpen<br>
+        useAuthStore     → phone, otpSent, jwt (optional)<br>
+        useWebSocketStore → connected, fallbackMode
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Join Flow — Anonymous vs OTP</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Anonymous path (no login required)</span><br>
+    1. Select service type → POST /v1/queues/{id}/join {channel:"WEB"}<br>
+    2. Receive tokenId + tokenNumber + ewt in response<br>
+    3. Store tokenId in localStorage → redirect to /token/{tokenId}<br>
+    4. Connect WS /v1/ws/customer?tokenId={tokenId}<br><br>
+    <span style="color:#a78bfa;">// OTP path (authenticated — enables cancel-from-anywhere)</span><br>
+    1. Enter phone → POST /v1/auth/otp/send {phone}<br>
+    2. Enter code  → POST /v1/auth/otp/verify → JWT issued<br>
+    3. POST /v1/queues/{id}/join {channel:"WEB"} with Bearer JWT<br>
+    4. customer_ref = authenticated userId (not anon hash)<br>
+    5. Connect WS /v1/ws/customer?token={jwt}<br><br>
+    <span style="color:#a78bfa;">// Token tracking page shows:</span><br>
+    → Large token number (T-042)<br>
+    → Position in queue (3rd)<br>
+    → EWT countdown (updating live via WebSocket)<br>
+    → QR code linking to this page (share with companion)<br>
+    → Cancel button (soft-confirm modal)
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">PWA — Service Worker Strategy</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Vite PWA plugin (vite-plugin-pwa) — workbox under the hood</span><br>
+    cache strategy: NetworkFirst for API calls (fresh data preferred)<br>
+    cache strategy: CacheFirst for static assets (shell, icons, fonts)<br><br>
+    offline behaviour:<br>
+    → App shell loads from cache<br>
+    → Last-known token status shown with "Offline" badge<br>
+    → WebSocket reconnects automatically when network returns<br>
+    → Web Push API: browser notification on TOKEN_CALLED even if tab closed<br><br>
+    <span style="color:#a78bfa;">// Web Push registration on authenticated join only (requires permission)</span><br>
+    <span style="color:#a78bfa;">// Anonymous joins: SMS only (no push subscription)</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Shared API Client Package</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// packages/api-client — generated from openapi.yaml via openapi-typescript</span><br>
+    <span style="color:#a78bfa;">// Both staff-dashboard and customer-web import from here</span><br>
+    <span style="color:#a78bfa;">// Type-safe fetch wrappers with automatic JWT refresh on 401</span><br><br>
+    <span style="color:#60a5fa;">export</span> const queueClient = createClient&lt;paths&gt;({ baseUrl: API_BASE })<br><br>
+    <span style="color:#a78bfa;">// Interceptor: on 401 → call /auth/refresh → retry original request</span><br>
+    <span style="color:#a78bfa;">// Interceptor: injects X-Tenant-ID + X-Branch-ID from context</span><br>
+    <span style="color:#a78bfa;">// Generated types stay in sync with openapi.yaml — CI fails if drift detected</span>
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #fbbf24;padding:12px 16px;border-radius:4px;">
+  <div style="color:#fbbf24;font-weight:700;margin-bottom:4px;">Future-proofing hooks</div>
+  <div style="color:#94a3b8;font-size:12px;line-height:1.8;">
+    • <strong>packages/api-client</strong> → kiosk app, mobile app, admin portal all import the same generated client in Phase 2/3 — one source of truth for API types<br>
+    • <strong>packages/ui-components</strong> → Token display card, queue status badge, EWT countdown extracted as shared components — reused in supervisor dashboard (Phase 3)<br>
+    • <strong>useWebSocketStore fallbackMode flag</strong> → UI shows subtle "Connecting…" indicator when in polling fallback — no silent degradation<br>
+    • <strong>OTP auth flow</strong> → identical flow reused for mobile app (React Native) in Phase 2 — same auth-service endpoints, same Zustand store shape<br>
+    • <strong>Web Push registration</strong> → same FCM token reused by mobile app push in Phase 2 (customer already granted permission)
+  </div>
+</div>

@@ -1,0 +1,28 @@
+# Secrets
+.secrets/
+*.pem
+*.key
+*.env
+.env*
+
+# Go
+*/bin/
+vendor/
+*.test
+
+# Node
+node_modules/
+dist/
+.turbo/
+
+# Docker volumes
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,327 @@
+openapi: 3.1.0
+info:
+  title: DQMS API
+  version: 1.0.0
+  description: Digital Queue Management System — REST API
+
+servers:
+  - url: http://localhost:8000/v1
+    description: Local development (via Kong)
+  - url: https://api.qms.example.com/v1
+    description: Production
+
+security:
+  - BearerAuth: []
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    X-Tenant-ID:
+      schema:
+        type: string
+        format: uuid
+    X-Branch-ID:
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    ApiResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+        meta:
+          type: object
+          properties:
+            requestId:
+              type: string
+            timestamp:
+              type: string
+              format: date-time
+
+    ApiError:
+      type: object
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+
+    Token:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        queueId:
+          type: string
+          format: uuid
+        tokenNumber:
+          type: string
+          example: T-042
+        channel:
+          type: string
+          enum: [KIOSK, WEB, MOBILE, WHATSAPP, SMS]
+        status:
+          type: string
+          enum: [WAITING, CALLED, SERVING, SERVED, NO_SHOW, CANCELLED]
+        priorityScore:
+          type: number
+        joinedAt:
+          type: string
+          format: date-time
+        position:
+          type: integer
+        estimatedWaitMinutes:
+          type: integer
+
+    TokenPair:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+        tokenType:
+          type: string
+          enum: [Bearer]
+
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        vertical:
+          type: string
+          enum: [HOSPITAL, AIRPORT, BANK]
+        config:
+          type: object
+        isActive:
+          type: boolean
+
+    Branch:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        timezone:
+          type: string
+        address:
+          type: string
+        isActive:
+          type: boolean
+
+paths:
+  /auth/login:
+    post:
+      summary: Staff login with email + password
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+
+  /auth/refresh:
+    post:
+      summary: Rotate access token using refresh token
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: New token pair issued
+
+  /queues:
+    get:
+      summary: List queues for current branch
+      tags: [Queues]
+      parameters:
+        - name: X-Branch-ID
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of queues
+
+  /queues/{queueId}/join:
+    post:
+      summary: Join a queue and receive a token
+      tags: [Queues]
+      parameters:
+        - name: queueId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channel:
+                  type: string
+                  enum: [KIOSK, WEB, MOBILE, WHATSAPP, SMS]
+                metadata:
+                  type: object
+      responses:
+        "201":
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+
+  /queues/{queueId}/next:
+    post:
+      summary: Call next token (agent action)
+      tags: [Queues]
+      parameters:
+        - name: queueId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Token called
+
+  /tokens/{tokenId}:
+    get:
+      summary: Get token status and position
+      tags: [Tokens]
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Token details
+    patch:
+      summary: Update token status
+      tags: [Tokens]
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [SERVING, SERVED, NO_SHOW, CANCELLED]
+      responses:
+        "200":
+          description: Token updated
+    delete:
+      summary: Customer cancels their token
+      tags: [Tokens]
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Token cancelled
+
+  /admin/tenants:
+    get:
+      summary: List all tenants (SUPER_ADMIN only)
+      tags: [Admin]
+      responses:
+        "200":
+          description: List of tenants
+    post:
+      summary: Create a tenant
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, vertical]
+              properties:
+                name:
+                  type: string
+                vertical:
+                  type: string
+                  enum: [HOSPITAL, AIRPORT, BANK]
+                config:
+                  type: object
+      responses:
+        "201":
+          description: Tenant created

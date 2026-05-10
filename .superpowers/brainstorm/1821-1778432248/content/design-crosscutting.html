@@ -1,0 +1,120 @@
+<h2>Design — Section 7: Cross-Cutting Concerns</h2>
+<p class="subtitle">Observability · Error handling · Testing strategy · Security · Phase 0 prerequisites</p>
+
+<div class="section">
+  <div class="label">Observability Stack</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// Every Go service exports:</span><br>
+    Metrics  → Prometheus (zerolog + promhttp) on /metrics<br>
+    Tracing  → OpenTelemetry SDK → Tempo (traceId propagated via gRPC + Kafka headers)<br>
+    Logging  → zerolog JSON to stdout → Loki (structured: traceId, tenantId, tokenId)<br><br>
+    <span style="color:#a78bfa;">// Key metrics per service:</span><br>
+    queue_engine:   join_duration_ms · call_next_duration_ms · queue_depth_gauge<br>
+    priority_engine: score_duration_ms · cache_hit_ratio · rule_set_version_gauge<br>
+    ws_gateway:     active_connections_gauge · broadcast_duration_ms · fallback_mode_gauge<br>
+    notification:   sms_sent_total · sms_failed_total · delivery_latency_ms<br><br>
+    <span style="color:#a78bfa;">// Grafana dashboards provisioned as code (JSON in infra/grafana/)</span><br>
+    <span style="color:#a78bfa;">// Alerts: queue_depth > 50 · sms_failed rate > 5% · p99 join > 500ms</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Error Handling Contract</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#a78bfa;">// All services return the same error envelope (matches openapi.yaml)</span><br>
+    { "success": false, "error": { "code": "SNAKE_CASE_CODE", "message": "human text" } }<br><br>
+    QUEUE_CLOSED          → 409  queue not accepting tokens right now<br>
+    QUEUE_NOT_FOUND       → 404  invalid queueId<br>
+    TOKEN_NOT_FOUND       → 404  invalid tokenId<br>
+    TOKEN_ALREADY_CALLED  → 409  call-next on a non-WAITING token<br>
+    INVALID_STATUS_TRANSITION → 422 e.g. SERVED → WAITING<br>
+    RULE_SET_CONFLICT     → 409  activating when another is already active<br>
+    OTP_EXPIRED           → 401  OTP code past 5-min TTL<br>
+    OTP_MAX_ATTEMPTS      → 429  3 wrong attempts — 15 min lockout<br>
+    RATE_LIMITED          → 429  Kong rate limit hit<br><br>
+    <span style="color:#a78bfa;">// gRPC errors mapped to HTTP via gRPC-gateway status codes</span><br>
+    <span style="color:#a78bfa;">// All 5xx errors include traceId in response — operator can find in Tempo</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Token Status State Machine</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    WAITING → CALLED    (POST /queues/{id}/next — agent action)<br>
+    CALLED  → SERVING   (PATCH /tokens/{id} status=SERVING — agent starts)<br>
+    CALLED  → NO_SHOW   (PATCH /tokens/{id} status=NO_SHOW — grace period)<br>
+    SERVING → SERVED    (PATCH /tokens/{id} status=SERVED — agent completes)<br>
+    WAITING → CANCELLED (DELETE /tokens/{id} — customer cancels)<br>
+    CALLED  → CANCELLED (DELETE /tokens/{id} — customer cancels while being called)<br>
+    WAITING → WAITING   (POST /tokens/{id}/transfer — new queue, resets position)<br><br>
+    <span style="color:#a78bfa;">// Invalid transitions rejected with INVALID_STATUS_TRANSITION (422)</span><br>
+    <span style="color:#a78bfa;">// Every transition: Postgres UPDATE + Kafka event + Redis HSET (atomic per-token)</span><br>
+    <span style="color:#a78bfa;">// CALLED → NO_SHOW enforced by a background job (configurable grace period, default 3 min)</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Testing Strategy</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    <span style="color:#60a5fa;">Unit tests</span>  (no I/O)<br>
+    → Priority Engine: rule evaluator — table-driven tests for all rule kinds<br>
+    → EWT algorithm: given position + avgServiceSecs + counters → expected EWT<br>
+    → Token state machine: all valid + invalid transitions<br>
+    → Template engine: all event types + locale resolution order<br><br>
+    <span style="color:#60a5fa;">Integration tests</span>  (real Postgres + Redis via testcontainers-go)<br>
+    → Queue Engine: full join → call-next → serve flow<br>
+    → Priority Engine: rule CRUD + activate + ScoreBatch re-scores live tokens<br>
+    → Notification Service: Kafka consumer → notification_log written<br>
+    → WebSocket Gateway: connect → receive TOKEN_CALLED within 100ms<br><br>
+    <span style="color:#60a5fa;">E2E tests</span>  (Playwright — customer-web + staff-dashboard)<br>
+    → Customer joins queue → staff calls next → customer WS receives TOKEN_CALLED<br>
+    → OTP login flow: enter phone → enter code → token issued<br>
+    → Anonymous cancel: localStorage tokenId → DELETE → redirect to /cancelled<br><br>
+    <span style="color:#a78bfa;">// No mocks for DB or Redis — per ADR 002 rationale (real behaviour only)</span><br>
+    <span style="color:#a78bfa;">// CI: unit + integration on every PR · E2E on merge to main</span>
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Security Hardening (Phase 1 scope)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    JWT claims checked:  tenantId · branchId · role — every request<br>
+    RBAC enforcement:    AGENT role required for call-next · SUPERVISOR for priority-override<br>
+    OTP brute-force:     3 attempts → 15 min lockout (Redis TTL key)<br>
+    Rate limiting:       Kong plugin — 100 req/min per IP · 20 join/min per queue<br>
+    Input validation:    metadata JSONB schema-validated per vertical on join<br>
+    Token ownership:     DELETE /tokens/{id} — customer can only cancel own token<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(jwt.sub == token.customer_ref OR AGENT+ role)<br>
+    No PHI on displays:  token numbers only — enforced in WebSocket message builder<br>
+    Audit log:           every token state transition → qms.audit Kafka topic<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(actor_id · before_state · after_state · timestamp · traceId)
+  </div>
+</div>
+
+<div class="section" style="margin-top:16px;">
+  <div class="label">Phase 0 Prerequisites (must complete before Phase 1 build)</div>
+  <div style="background:#0f172a;border-radius:8px;padding:16px;margin-top:10px;font-family:monospace;font-size:12px;line-height:1.9;color:#94a3b8;">
+    1. <span style="color:#fbbf24;">go mod tidy</span> in each service directory → generates go.sum files<br>
+    2. <span style="color:#fbbf24;">make gen-jwt-keys</span> → RSA key pair in .secrets/<br>
+    3. <span style="color:#fbbf24;">make dev-infra</span> → verify Postgres, Redis, Kafka, Kong all healthy<br>
+    4. <span style="color:#fbbf24;">make migrate-up</span> → auth + tenant migrations applied<br>
+    5. <span style="color:#fbbf24;">make seed</span> → hospital, bank, airport demo tenants created<br>
+    6. <span style="color:#fbbf24;">make dev-auth</span> → POST /auth/login returns JWT (smoke test)<br><br>
+    <span style="color:#a78bfa;">// These are a single implementation plan task: "Verify Phase 0 end-to-end"</span><br>
+    <span style="color:#a78bfa;">// Estimated: 30 min. Blocks all Phase 1 work.</span>
+  </div>
+</div>
+
+<div style="margin-top:16px;background:#1e293b;border-left:3px solid #a78bfa;padding:12px 16px;border-radius:4px;">
+  <div style="color:#a78bfa;font-weight:700;margin-bottom:4px;">Build order dependency graph</div>
+  <div style="font-family:monospace;font-size:12px;color:#94a3b8;line-height:1.9;">
+    Phase 0 verify  →  Priority Engine (gRPC + rule CRUD)<br>
+    Phase 0 verify  →  Queue Engine (depends on Priority Engine gRPC)<br>
+    Queue Engine    →  WebSocket Gateway (subscribes to Queue Engine's Redis events)<br>
+    Queue Engine    →  Notification Service (consumes Queue Engine's Kafka events)<br>
+    Queue Engine    →  Staff Dashboard wiring (calls Queue Engine REST)<br>
+    Queue Engine    →  Customer Web App (calls Queue Engine REST + WebSocket GW)<br>
+    WebSocket GW    →  Customer Web App WebSocket connection<br><br>
+    <span style="color:#475569;">Priority Engine and Phase 0 verify can start in parallel if two devs available</span>
+  </div>
+</div>

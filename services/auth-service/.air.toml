@@ -1,0 +1,16 @@
+[build]
+  bin = "bin/server"
+  cmd = "go build -o bin/server ./cmd/server"
+  delay = 1000
+  exclude_dir = ["migrations", "bin"]
+  include_ext = ["go"]
+  kill_delay = "0s"
+
+[log]
+  time = false
+
+[color]
+  main = "magenta"
+  watcher = "cyan"
+  build = "yellow"
+  runner = "green"
