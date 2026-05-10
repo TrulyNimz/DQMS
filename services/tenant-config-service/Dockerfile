@@ -9,7 +9,8 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o bin/server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o bin/server ./cmd/server && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o bin/migrate ./cmd/migrate
 
 FROM alpine:3.19 AS runtime
 
@@ -18,6 +19,7 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=builder /app/bin/server ./server
+COPY --from=builder /app/bin/migrate ./migrate
 COPY --from=builder /app/migrations ./migrations
 
 EXPOSE 8080

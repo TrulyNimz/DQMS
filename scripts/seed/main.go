@@ -88,6 +88,39 @@ func main() {
 		}
 
 		log.Printf("Seeded tenant: %s (id=%s, branch=%s)", t.name, tenantID, branchID)
+
+		// Seed demo agent user for this tenant
+		email := fmt.Sprintf("agent@%s.demo", map[string]string{
+			"HOSPITAL": "hospital",
+			"AIRPORT":  "airport",
+			"BANK":     "bank",
+		}[t.vertical])
+		_, err = db.Exec(ctx, `
+			INSERT INTO users (tenant_id, email, password_hash, role, is_active)
+			VALUES ($1, $2, $3, 'AGENT', true)
+			ON CONFLICT (email) DO NOTHING
+		`, tenantID, email,
+			// bcrypt hash of "demo" (cost 10)
+			"$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+		if err != nil {
+			log.Printf("demo user %s: %v", email, err)
+		}
+
+		// Seed demo admin user for this tenant
+		adminEmail := fmt.Sprintf("admin@%s.demo", map[string]string{
+			"HOSPITAL": "hospital",
+			"AIRPORT":  "airport",
+			"BANK":     "bank",
+		}[t.vertical])
+		_, err = db.Exec(ctx, `
+			INSERT INTO users (tenant_id, email, password_hash, role, is_active)
+			VALUES ($1, $2, $3, 'TENANT_ADMIN', true)
+			ON CONFLICT (email) DO NOTHING
+		`, tenantID, adminEmail,
+			"$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+		if err != nil {
+			log.Printf("demo admin %s: %v", adminEmail, err)
+		}
 	}
 
 	log.Println("Seed complete.")
