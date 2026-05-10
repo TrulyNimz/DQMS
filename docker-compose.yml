@@ -155,6 +155,9 @@ services:
       JWT_ACCESS_EXPIRY: "3600"
       JWT_REFRESH_EXPIRY: "604800"
       ENVIRONMENT: development
+    volumes:
+      - ./.secrets/jwt_private.pem:/run/secrets/jwt_private_key:ro
+      - ./.secrets/jwt_public.pem:/run/secrets/jwt_public_key:ro
     ports:
       - "8081:8080"
     networks:

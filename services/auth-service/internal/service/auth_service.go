@@ -126,7 +126,7 @@ func (s *AuthService) ValidateAccessToken(ctx context.Context, tokenStr string) 
 		return nil, err
 	}
 
-	blacklisted, err := s.sessions.IsAccessTokenBlacklisted(ctx, claims.ID)
+	blacklisted, err := s.sessions.IsAccessTokenBlacklisted(ctx, claims.JTI)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s *AuthService) ValidateAccessToken(ctx context.Context, tokenStr string) 
 	}
 
 	return &model.Claims{
-		UserID:   claims.Subject,
+		UserID:   claims.UserID,
 		TenantID: claims.TenantID,
 		BranchID: claims.BranchID,
 		Role:     claims.Role,
