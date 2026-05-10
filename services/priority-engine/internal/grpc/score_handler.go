@@ -57,13 +57,16 @@ func (h *ScoreHandler) Score(ctx context.Context, req *priorityv1.ScoreRequest) 
 func (h *ScoreHandler) ScoreBatch(ctx context.Context, req *priorityv1.ScoreBatchRequest) (*priorityv1.ScoreBatchResponse, error) {
 	results := make([]*priorityv1.BatchResult, 0, len(req.Items))
 	for _, item := range req.Items {
+		var score float64
 		resp, err := h.Score(ctx, item.Req)
 		if err != nil {
-			resp = &priorityv1.ScoreResponse{Score: item.Req.BaseScore}
+			score = item.Req.BaseScore
+		} else {
+			score = resp.Score
 		}
 		results = append(results, &priorityv1.BatchResult{
 			TokenId: item.TokenId,
-			Score:   resp.Score,
+			Score:   score,
 		})
 	}
 	return &priorityv1.ScoreBatchResponse{Results: results}, nil
