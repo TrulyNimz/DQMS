@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package priority.v1;
+
+option go_package = "github.com/dqms/priority-engine/gen/priority/v1;priorityv1";
+
+import "google/protobuf/struct.proto";
+
+service PriorityEngine {
+  rpc Score      (ScoreRequest)      returns (ScoreResponse);
+  rpc ScoreBatch (ScoreBatchRequest) returns (ScoreBatchResponse);
+  rpc Health     (HealthRequest)     returns (HealthResponse);
+}
+
+message ScoreRequest {
+  string tenant_id  = 1;
+  string queue_id   = 2;
+  string vertical   = 3;
+  double base_score = 4;
+  google.protobuf.Struct metadata = 5;
+  string joined_at  = 6;
+}
+
+message ScoreResponse {
+  double score                   = 1;
+  string rule_set_id             = 2;
+  repeated string applied_rules  = 3;
+}
+
+message BatchItem {
+  string token_id  = 1;
+  ScoreRequest req = 2;
+}
+
+message ScoreBatchRequest {
+  repeated BatchItem items = 1;
+}
+
+message BatchResult {
+  string token_id = 1;
+  double score    = 2;
+}
+
+message ScoreBatchResponse {
+  repeated BatchResult results = 1;
+}
+
+message HealthRequest {}
+message HealthResponse { bool ok = 1; }
