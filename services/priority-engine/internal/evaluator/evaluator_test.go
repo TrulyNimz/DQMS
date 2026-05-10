@@ -59,6 +59,33 @@ func TestEvaluator_Threshold(t *testing.T) {
 	if out.Score != 0 { t.Errorf("expected 0, got %f", out.Score) }
 }
 
+func TestEvaluator_Range(t *testing.T) {
+	ev := evaluator.New()
+	ruleSet := &model.RuleSet{
+		MaxScore: 99999,
+		Rules: rules(model.Rule{
+			Kind: model.RuleKindRange, Field: "age",
+			Min: 65, Max: 120, Bonus: 200, Priority: 1,
+		}),
+	}
+	// within range → bonus
+	out, _ := ev.Evaluate(ruleSet, model.ScoreInput{
+		Metadata: map[string]interface{}{"age": float64(70)},
+		JoinedAt: time.Now(),
+	})
+	if out.Score != 200 {
+		t.Errorf("expected 200, got %f", out.Score)
+	}
+	// outside range → no bonus
+	out, _ = ev.Evaluate(ruleSet, model.ScoreInput{
+		Metadata: map[string]interface{}{"age": float64(30)},
+		JoinedAt: time.Now(),
+	})
+	if out.Score != 0 {
+		t.Errorf("expected 0 for out-of-range, got %f", out.Score)
+	}
+}
+
 func TestEvaluator_TimeDecay(t *testing.T) {
 	ev := evaluator.New()
 	ruleSet := &model.RuleSet{MaxScore: 99999, Rules: rules(model.Rule{Kind: model.RuleKindTimeDecay, Multiplier: 10, Priority: 1})}
