@@ -14,7 +14,8 @@
     "dev:supervisor": "pnpm --filter supervisor-dashboard dev",
     "build:all": "pnpm -r build",
     "lint:all": "pnpm -r lint",
-    "test:all": "pnpm -r test"
+    "test:all": "pnpm -r test",
+    "test:e2e": "cd e2e && npx playwright test"
   },
   "devDependencies": {
     "typescript": "^5.4.0"

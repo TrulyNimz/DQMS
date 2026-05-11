@@ -20,8 +20,14 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       claims: null,
 
-      login: (tokens, user, claims) =>
-        set({ isAuthenticated: true, tokens, user, claims }),
+      login: (tokens, user, claims) => {
+        // Persist to localStorage for @dqms/api-client
+        localStorage.setItem('accessToken', tokens.accessToken)
+        localStorage.setItem('refreshToken', tokens.refreshToken)
+        if (claims.tenantId) localStorage.setItem('tenantId', claims.tenantId)
+        if (claims.branchId) localStorage.setItem('branchId', claims.branchId)
+        set({ isAuthenticated: true, tokens, user, claims })
+      },
 
       logout: () =>
         set({ isAuthenticated: false, tokens: null, user: null, claims: null }),

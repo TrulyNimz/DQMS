@@ -44,6 +44,9 @@ dev-websocket: ## Start websocket-gateway with hot reload
 dev-notification: ## Start notification-service with hot reload
 	cd services/notification-service && air
 
+dev-customer: ## Start customer web app
+	cd apps/customer-web && pnpm dev
+
 # ─── Database Migrations ─────────────────────────────────────────────────────
 
 migrate-up: ## Run all pending migrations

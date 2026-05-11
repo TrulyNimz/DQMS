@@ -1,0 +1,17 @@
+{
+  "name": "@dqms/api-client",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ws": "./src/ws.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../../docs/api/openapi.yaml -o src/schema.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^6.7.6",
+    "typescript": "^5.4.5"
+  }
+}
