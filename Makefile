@@ -41,6 +41,9 @@ dev-priority: ## Start priority-engine with hot reload
 dev-websocket: ## Start websocket-gateway with hot reload
 	cd services/websocket-gateway && air
 
+dev-notification: ## Start notification-service with hot reload
+	cd services/notification-service && air
+
 # ─── Database Migrations ─────────────────────────────────────────────────────
 
 migrate-up: ## Run all pending migrations
