@@ -35,6 +35,9 @@ dev-tenant: ## Start tenant-config-service with hot reload
 dev-queue: ## Start queue-engine with hot reload
 	cd services/queue-engine && air
 
+dev-priority: ## Start priority-engine with hot reload
+	cd services/priority-engine && air
+
 # ─── Database Migrations ─────────────────────────────────────────────────────
 
 migrate-up: ## Run all pending migrations
