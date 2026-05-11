@@ -38,6 +38,9 @@ dev-queue: ## Start queue-engine with hot reload
 dev-priority: ## Start priority-engine with hot reload
 	cd services/priority-engine && air
 
+dev-websocket: ## Start websocket-gateway with hot reload
+	cd services/websocket-gateway && air
+
 # ─── Database Migrations ─────────────────────────────────────────────────────
 
 migrate-up: ## Run all pending migrations

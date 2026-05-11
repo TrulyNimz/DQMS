@@ -1,14 +1,15 @@
-go 1.22
+go 1.24
 
 use (
-	./services/auth-service
-	./services/tenant-config-service
-	./services/queue-engine
-	./services/priority-engine
-	./services/notification-service
-	./services/appointment-service
-	./services/signage-service
 	./services/analytics-service
-	./services/integration-service
+	./services/appointment-service
+	./services/auth-service
 	./services/hardware-service
+	./services/integration-service
+	./services/notification-service
+	./services/priority-engine
+	./services/queue-engine
+	./services/signage-service
+	./services/tenant-config-service
+	./services/websocket-gateway
 )
