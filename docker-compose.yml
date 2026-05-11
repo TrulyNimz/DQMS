@@ -22,7 +22,7 @@ services:
       POSTGRES_PASSWORD: dqms_secret
       POSTGRES_DB: dqms
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql
